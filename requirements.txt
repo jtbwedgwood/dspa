@@ -1,0 +1,15 @@
+torch
+transformers
+huggingface_hub>=0.34,<1.0
+hf_transfer
+datasets
+sae_lens
+tqdm
+shortuuid
+scikit-learn
+evaluate
+pandas
+numpy
+peft
+safetensors
+deepspeed
