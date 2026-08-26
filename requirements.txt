@@ -1,9 +1,10 @@
-torch
-transformers
+torch==2.8.0
+transformers==4.57.1
 huggingface_hub>=0.34,<1.0
 hf_transfer
-datasets
-sae_lens
+datasets==4.3.0
+sae_lens==6.37.1
+tokenizers==0.22.1
 tqdm
 shortuuid
 scikit-learn
@@ -13,3 +14,4 @@ numpy
 peft
 safetensors
 deepspeed
+bitsandbytes

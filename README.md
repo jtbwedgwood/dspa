@@ -13,6 +13,7 @@ DSPA is an inference-time preference alignment method that makes sparse autoenco
 - `scripts/mt_bench_dspa.py`: MT-Bench generation with DSPA
 - `scripts/alpacaeval_dspa.py`: AlpacaEval generation with DSPA
 - `scripts/train_sae.py` and `scripts/finetune_sae.py`: SAE training utilities
+- `scripts/train_sft.py`: consolidated Gemma-2/Qwen3 SFT reproduction entrypoint
 - `scripts/baselines/`: baseline training and evaluation scripts
 
 ## Setup
@@ -28,3 +29,16 @@ pip install -r requirements.txt
 - MT-Bench scripts expect an explicit path to `question.jsonl` and write FastChat-compatible answer files.
 - AlpacaEval scripts fetch the public evaluation set via `datasets`.
 - Models, datasets, SAE checkpoints, and outputs must be passed explicitly as command-line arguments in this release.
+
+## Reproducing SFT models
+
+The paper's Gemma-2 and Qwen3 SFT procedures are consolidated in
+`scripts/train_sft.py`. Run `python -m scripts.train_sft --help` for all
+overrides. The named profiles preserve the recovered training defaults; use a
+distributed launcher for the 9B profile, whose recovered defaults select the
+included ZeRO-3 configuration. A different DeepSpeed file can be supplied with
+`--deepspeed-config`.
+
+The Qwen profile uses the exact private pretokenized dataset from the paper.
+Pass `--rebuild-qwen-data` to recreate it from public HH-RLHF with the recovered
+chat formatting, response shuffle, concatenation, and 512-token chunking steps.
