@@ -45,9 +45,3 @@ Gemma and Qwen use their public pretokenized datasets through the same codepath:
 `--rebuild-tokenized-data` to recreate either dataset from public HH-RLHF with
 the appropriate tokenizer formatting and the shared response shuffle,
 concatenation, and 512-token chunking steps.
-
-The surviving historical trainer states indicate that the original Gemma SFT
-runs saw one chosen conversation per training example, while these packed
-datasets include both chosen and rejected conversations. The symmetric public
-path above is therefore the clearest released recipe, but it may not reproduce
-the historical Gemma optimizer trajectory exactly.
