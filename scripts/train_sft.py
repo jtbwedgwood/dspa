@@ -1,13 +1,13 @@
 """Reproduce the supervised fine-tuning (SFT) used for DSPA models.
 
 We adapted this method from RAHF (Liu et al., 2024). This consolidated
-entrypoint records the model-family-specific data formatting and hyperparameters
-used for the Gemma-2 and Qwen3 models in the paper. The defaults were recovered
-from the original DSPA and RAHF training scripts and their launchers.
+entrypoint records the model-family-specific hyperparameters used for the
+Gemma-2 and Qwen3 models in the paper. All profiles consume the corresponding
+published 512-token HH-RLHF dataset through the same training path.
 
 Examples
 --------
-Gemma-2-2B (formats the chosen HH-RLHF conversations during preprocessing)::
+Gemma-2-2B::
 
     python -m scripts.train_sft --profile gemma-2-2b --output-dir outputs/gemma-2-2b-sft
 
@@ -19,10 +19,10 @@ Qwen3-8B with the exact pretokenized dataset used in our run::
 
     python -m scripts.train_sft --profile qwen3-8b --output-dir outputs/qwen3-8b-sft
 
-To rebuild the Qwen dataset from public HH-RLHF instead, add
-``--rebuild-qwen-data``. That path intentionally reproduces the historical
-pipeline: format both chosen and rejected conversations with Qwen's chat
-template, shuffle responses with seed 42, concatenate their tokens, split into
+To rebuild either profile's tokenized dataset from public HH-RLHF, add
+``--rebuild-tokenized-data``. That path reproduces the shared preprocessing
+pipeline: format both chosen and rejected conversations with the selected
+tokenizer, shuffle responses with seed 42, concatenate their tokens, split into
 512-token chunks, and drop the final incomplete chunk.
 """
 
@@ -38,6 +38,7 @@ from typing import Any
 
 
 RAW_HH_DATASET = "Anthropic/hh-rlhf"
+GEMMA_TOKENIZED_DATASET = "james-wedgwood/hhrlhf-gemma-tokenized"
 QWEN_TOKENIZED_DATASET = "james-wedgwood/hhrlhf-qwen3-8b-tokenized"
 
 
@@ -58,26 +59,24 @@ PROFILES = {
     "gemma-2-2b": Profile(
         model_name="google/gemma-2-2b",
         tokenizer_name="google/gemma-2-2b",
-        data_path=RAW_HH_DATASET,
-        max_length=1024,
+        data_path=GEMMA_TOKENIZED_DATASET,
+        max_length=512,
         per_device_batch_size=2,
         gradient_accumulation_steps=32,
         optimizer="paged_adamw_32bit",
         save_steps=500,
-        data_format="raw_gemma",
+        data_format="tokenized",
     ),
     "gemma-2-9b": Profile(
         model_name="google/gemma-2-9b",
         tokenizer_name="google/gemma-2-9b",
-        data_path=RAW_HH_DATASET,
-        # The launcher passed 768, but the saved dataset it consumed had
-        # already been truncated to 728 tokens by prep_hhrlhf.py.
-        max_length=728,
+        data_path=GEMMA_TOKENIZED_DATASET,
+        max_length=512,
         per_device_batch_size=1,
         gradient_accumulation_steps=64,
         optimizer="adamw_torch",
         save_steps=100,
-        data_format="raw_gemma",
+        data_format="tokenized",
     ),
     "qwen3-8b": Profile(
         model_name="Qwen/Qwen3-8B",
@@ -102,9 +101,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--tokenizer-name", help="Override the tokenizer.")
     parser.add_argument("--data-path", help="Override the profile's dataset path.")
     parser.add_argument(
+        "--rebuild-tokenized-data",
         "--rebuild-qwen-data",
+        dest="rebuild_tokenized_data",
         action="store_true",
-        help="Rebuild Qwen's historical token chunks from Anthropic/hh-rlhf.",
+        help=(
+            "Rebuild the selected profile's token chunks from Anthropic/hh-rlhf. "
+            "The old --rebuild-qwen-data spelling remains as an alias."
+        ),
     )
     parser.add_argument("--num-train-epochs", type=float, default=3.0)
     parser.add_argument("--learning-rate", type=float, default=2e-5)
@@ -131,16 +135,16 @@ def parse_args() -> argparse.Namespace:
 
 def resolved_config(args: argparse.Namespace) -> dict[str, Any]:
     profile = PROFILES[args.profile]
-    if args.rebuild_qwen_data and args.profile != "qwen3-8b":
-        raise ValueError("--rebuild-qwen-data is only valid for qwen3-8b")
     return {
         "profile": args.profile,
         "model_name": args.model_name or profile.model_name,
         "tokenizer_name": args.tokenizer_name or args.model_name or profile.tokenizer_name,
         "data_path": args.data_path or (
-            RAW_HH_DATASET if args.rebuild_qwen_data else profile.data_path
+            RAW_HH_DATASET if args.rebuild_tokenized_data else profile.data_path
         ),
-        "data_format": "raw_qwen_chunks" if args.rebuild_qwen_data else profile.data_format,
+        "data_format": (
+            "raw_token_chunks" if args.rebuild_tokenized_data else profile.data_format
+        ),
         "max_length": args.max_length or profile.max_length,
         "per_device_train_batch_size": (
             args.per_device_train_batch_size or profile.per_device_batch_size
@@ -216,25 +220,26 @@ def prepare_gemma_dataset(dataset: Any, tokenizer: Any, max_length: int) -> Any:
     )
 
 
-def prepare_qwen_chunks(
+def prepare_token_chunks(
     dataset: Any,
     tokenizer: Any,
     context_size: int,
     seed: int,
 ) -> Any:
-    """Reproduce james-wedgwood/hhrlhf-qwen3-8b-tokenized."""
+    """Reproduce the shared Gemma/Qwen packed HH-RLHF preprocessing."""
     from datasets import Dataset
 
     def render(text: str) -> str:
-        messages = hh_to_messages(text)
-        rendered = tokenizer.apply_chat_template(
-            messages,
-            tokenize=False,
-            add_generation_prompt=False,
-        )
-        if tokenizer.eos_token and not rendered.endswith(tokenizer.eos_token):
-            rendered += tokenizer.eos_token
-        return rendered
+        if getattr(tokenizer, "chat_template", None):
+            rendered = tokenizer.apply_chat_template(
+                hh_to_messages(text),
+                tokenize=False,
+                add_generation_prompt=False,
+            )
+            if tokenizer.eos_token and not rendered.endswith(tokenizer.eos_token):
+                rendered += tokenizer.eos_token
+            return rendered
+        return format_anthropic_gemma(text, tokenizer.eos_token)
 
     responses = [render(text) for text in dataset["chosen"]]
     responses.extend(render(text) for text in dataset["rejected"])
@@ -285,8 +290,8 @@ def main() -> None:
     train_data = load_dataset(config["data_path"], split="train", token=token)
     if config["data_format"] == "raw_gemma":
         train_data = prepare_gemma_dataset(train_data, tokenizer, config["max_length"])
-    elif config["data_format"] == "raw_qwen_chunks":
-        train_data = prepare_qwen_chunks(
+    elif config["data_format"] == "raw_token_chunks":
+        train_data = prepare_token_chunks(
             train_data,
             tokenizer,
             config["max_length"],
